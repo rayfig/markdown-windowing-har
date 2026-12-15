@@ -1,0 +1,6 @@
+{
+  "name": "libwenfolio_markdown_windowing.so",
+  "types": "./Index.d.ts",
+  "version": "1.0.0",
+  "description": "Markdown planner Node-API binding"
+}

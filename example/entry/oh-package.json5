@@ -1,0 +1,8 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "加载 Markdown Windowing HAR 并验证分窗结果",
+  "dependencies": {
+    "@wenfolio/markdown-windowing": "file:../../markdown/build/default/outputs/default/markdown.har"
+  }
+}
