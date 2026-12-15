@@ -117,6 +117,27 @@ fn indexes_distant_footnotes_after_a_sized_image() {
 }
 
 #[test]
+fn keeps_unresolved_footnotes_literal_after_a_sized_image() {
+    let body = "测试大文档内容。\n\n".repeat(9000);
+    for tail in ["", "[^N]: 有定义的脚注\n"] {
+        let markdown = format!(
+            "<img src='a.png' alt='a' width='320'>\n# 标题[^missing]\n正文[^missing] 与注释[^n]\n\n{body}{tail}",
+        );
+        let plan = plan_markdown(&markdown).expect("undefined footnote labels are literal text");
+        assert!(plan.windows.len() > 1);
+        assert_partition(&markdown, &plan.windows);
+        assert_eq!(plan.headings[0].text, "标题[^missing]");
+        if tail.is_empty() {
+            assert!(plan.footnotes.is_empty());
+        } else {
+            let [note] = plan.footnotes.as_slice() else { panic!("expected only the defined footnote") };
+            assert_eq!(note.label, "N");
+            assert_eq!(note.reference_windows, [0]);
+        }
+    }
+}
+
+#[test]
 fn rejects_hidden_definitions_and_invalid_image_paths_after_a_sized_image() {
     for text in ["[^n]: 注释\n\n正文[^n]", "[pic]: b.png\n\n![图][pic]", "![图][pic]\n\n[pic]: ../bad.png"] {
         let markdown = format!("<img src='a.png' alt='a' width='320'>\n{text}\n");

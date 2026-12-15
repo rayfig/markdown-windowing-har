@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CString, c_char};
 use std::fmt::Write;
@@ -407,6 +408,7 @@ fn parse_sized_image_tag(mut source: &str) -> Option<(String, &str)> {
 
 struct DocumentReferences<'a> {
     refdefs: &'a RefDefs<'a>,
+    has_footnote: &'a dyn Fn(&str) -> bool,
     definitions: &'a mut BTreeMap<usize, ScannedReferenceDefinition>,
     footnotes: &'a mut BTreeMap<String, FootnoteExtent>,
     metadata_len: usize,
@@ -592,10 +594,13 @@ fn raw_footnote_definition_label(source: &str) -> Option<&str> {
     None
 }
 
+fn footnote_key(label: &str) -> String {
+    label.split_ascii_whitespace().collect::<Vec<_>>().join(" ").to_lowercase().to_uppercase()
+}
+
 fn track_footnote(footnotes: &mut BTreeMap<String, FootnoteExtent>, label: &str,
     range: Range<usize>, definition_label: Option<&str>) -> Option<()> {
-    let label = label.split_ascii_whitespace().collect::<Vec<_>>().join(" ").to_lowercase().to_uppercase();
-    let extent = footnotes.entry(label).or_insert_with(|| FootnoteExtent {
+    let extent = footnotes.entry(footnote_key(label)).or_insert_with(|| FootnoteExtent {
         span: range.clone(), definition: None, references: Vec::new(),
     });
     if let Some(label) = definition_label {
@@ -801,20 +806,31 @@ fn plan_markdown_impl(markdown: &str, mut caption: Option<DocumentReferences<'_>
         }
     });
     let footnote_mode = if caption.is_some() { Options::ENABLE_OLD_FOOTNOTES } else { Options::ENABLE_FOOTNOTES };
-    let parser = Parser::new_with_broken_link_callback(
-        &markdown[metadata_len..],
-        Options::ENABLE_TABLES
-            | Options::ENABLE_TASKLISTS
-            | Options::ENABLE_STRIKETHROUGH
-            | footnote_mode
-            | Options::ENABLE_GFM
-            | Options::ENABLE_MATH
-            | Options::ENABLE_WIKILINKS
-            | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS
-            | Options::ENABLE_HEADING_ATTRIBUTES
-            | Options::ENABLE_DEFINITION_LIST,
-        resolve,
-    );
+    let body = &markdown[metadata_len..];
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_STRIKETHROUGH
+        | footnote_mode
+        | Options::ENABLE_GFM
+        | Options::ENABLE_MATH
+        | Options::ENABLE_WIKILINKS
+        | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS
+        | Options::ENABLE_HEADING_ATTRIBUTES
+        | Options::ENABLE_DEFINITION_LIST;
+    let parser = Parser::new_with_broken_link_callback(body, options, resolve);
+    // Only the caption parser emits unresolved labels as footnotes. Look up
+    // definitions lazily, once per document, including ones after the caption.
+    let defined_footnotes = OnceCell::new();
+    let has_footnote = |label: &str| {
+        let labels = defined_footnotes.get_or_init(|| {
+            if !body.contains("]:") { return BTreeSet::new(); }
+            Parser::new_ext(body, options).filter_map(|event| match event {
+                Event::Start(Tag::FootnoteDefinition(name)) => Some(footnote_key(&name)),
+                _ => None,
+            }).collect()
+        });
+        labels.contains(&footnote_key(label))
+    };
     // The parser keeps the first definition under CommonMark label matching.
     let mut events = parser.into_offset_iter();
     let mut reference_definitions = BTreeMap::new();
@@ -896,7 +912,7 @@ fn plan_markdown_impl(markdown: &str, mut caption: Option<DocumentReferences<'_>
                     _ => {}
                 }
                 let mut references = DocumentReferences {
-                    refdefs: events.reference_definitions(), definitions: &mut reference_definitions,
+                    refdefs: events.reference_definitions(), has_footnote: &has_footnote, definitions: &mut reference_definitions,
                     footnotes: &mut footnotes, metadata_len, offset: 0, in_footnote,
                 };
                 if depth == 0 {
@@ -1087,6 +1103,10 @@ fn plan_markdown_impl(markdown: &str, mut caption: Option<DocumentReferences<'_>
             }
             Event::FootnoteReference(label) if !in_footnote && depth > 0 => {
                 if let Some(context) = caption.as_mut() {
+                    if !(context.has_footnote)(&label) {
+                        if let Some(heading) = &mut heading { heading.append(&markdown[range], in_image); }
+                        continue;
+                    }
                     if context.in_footnote { return None; }
                     track_footnote(context.footnotes, &label, context.offset + range.start..context.offset + range.end, None)?;
                 } else {
