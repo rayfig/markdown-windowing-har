@@ -681,6 +681,36 @@ fn indexes_links_and_footnotes_in_the_repeated_header_of_each_giant_table_window
     assert!(!table_windows.contains(&footnote.definition_window));
 }
 
+fn repeated_reference_header(rows: usize) -> String {
+    // A high-cost header is repeated for each row, even though the source is compact.
+    let labels = (0..512).map(|i| format!("[x{i}]")).collect::<Vec<_>>().join(" ");
+    let definitions = (0..512).map(|i| format!("[x{i}]: https://a.test\n")).collect::<String>();
+    format!("| {labels} |\n| --- |\n{}\n{definitions}", "| x |\n".repeat(rows))
+}
+
+#[test]
+fn bounds_repeated_table_references_before_serializing_the_plan() {
+    let source = repeated_reference_header(1024);
+    assert!(source.len() < 24 * 1024);
+    assert!(plan_markdown(&source).is_none());
+    assert_eq!(plan_json(&source), plan_json(""));
+}
+
+#[test]
+fn counts_distinct_windows_per_definition_and_shares_the_limit_with_footnotes() {
+    let source = repeated_reference_header(128).replacen("[x0]", "[x0] [x0]", 1);
+    let plan = plan_markdown(&source).expect("exactly 65,536 distinct reference-window pairs");
+    assert_partition(&source, &plan.windows);
+    assert_eq!(plan.reference_definitions.len(), 512);
+    let expected: Vec<_> = (0..128).collect();
+    assert!(plan.reference_definitions.iter().all(|item| item.reference_windows == expected));
+
+    let with_note = |text: &str| format!("{text}\nNote[^extra].\n\n[^extra]: Body\n");
+    let below_limit = plan_markdown(&with_note(&repeated_reference_header(127))).unwrap();
+    assert_eq!(below_limit.footnotes[0].reference_windows.len(), 1);
+    assert!(plan_markdown(&with_note(&source)).is_none());
+}
+
 fn compact_table(columns: usize, body_rows: usize) -> String {
     let header = format!("|{}\n", " name |".repeat(columns));
     let divider = format!("|{}\n", " --- |".repeat(columns));

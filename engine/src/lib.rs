@@ -16,6 +16,9 @@ const MAX_ISOLATED_WINDOW_BYTES: usize = 128 * 1024;
 const MAX_COMPACT_TABLE_WINDOW_RENDER_COST: usize = 1_200;
 const MAX_VIRTUAL_TABLE_BYTES: usize = 512 * 1024;
 const MAX_TABLE_COLUMNS: usize = 32;
+// Repeated headers can expand a small source into a very large index. Bound the
+// combined link and footnote window IDs (512 KiB of usize values on 64-bit).
+const MAX_REFERENCE_WINDOW_ENTRIES: usize = 65_536;
 const MAX_NESTING_DEPTH: usize = 64;
 const MAX_MARKDOWN_BYTES: usize = 5 * 1024 * 1024 + 128 * 1024;
 // Match the editor outline projection limits.
@@ -670,7 +673,8 @@ fn source_window(windows: &[Window], byte_offset: usize) -> usize {
     windows.partition_point(|window| window.byte_end <= byte_offset)
 }
 
-fn reference_windows(windows: &[Window], mut references: Vec<usize>) -> Vec<usize> {
+fn reference_windows(windows: &[Window], mut references: Vec<usize>,
+    remaining: &mut usize) -> Option<Vec<usize>> {
     references.sort_unstable();
     let mut result = Vec::new();
     for offset in references {
@@ -684,26 +688,29 @@ fn reference_windows(windows: &[Window], mut references: Vec<usize>) -> Vec<usiz
             // Continuations display the first window's header, including its references.
             end += windows[end..].partition_point(|window| window.table.is_some_and(|part| part.start == table.start));
         }
+        // Charge only new IDs, before expanding a header across its continuations.
+        *remaining = remaining.checked_sub(end - next_unindexed)?;
         result.extend(next_unindexed..end);
     }
-    result
+    Some(result)
 }
 
-fn index_footnotes(windows: &[Window], footnotes: BTreeMap<String, FootnoteExtent>) -> Option<Vec<IndexedFootnote>> {
+fn index_footnotes(windows: &[Window], footnotes: BTreeMap<String, FootnoteExtent>,
+    remaining: &mut usize) -> Option<Vec<IndexedFootnote>> {
     let mut indexed = Vec::with_capacity(footnotes.len());
     for extent in footnotes.into_values() {
         let definition = extent.definition?;
         indexed.push(IndexedFootnote {
             label: definition.label,
             definition_window: source_window(windows, definition.byte_offset),
-            reference_windows: reference_windows(windows, extent.references),
+            reference_windows: reference_windows(windows, extent.references, remaining)?,
         });
     }
     Some(indexed)
 }
 
 fn index_reference_definitions(markdown: &str, windows: &[Window],
-    definitions: BTreeMap<usize, ScannedReferenceDefinition>) -> Option<Vec<IndexedReferenceDefinition>> {
+    definitions: BTreeMap<usize, ScannedReferenceDefinition>, remaining: &mut usize) -> Option<Vec<IndexedReferenceDefinition>> {
     let mut indexed = Vec::with_capacity(definitions.len());
     let mut window = 0;
     let mut previous_byte = 0;
@@ -721,7 +728,8 @@ fn index_reference_definitions(markdown: &str, windows: &[Window],
         let start = previous_end + markdown[previous_byte..span.start].encode_utf16().count();
         let end = start + markdown[span.clone()].encode_utf16().count();
         indexed.push(IndexedReferenceDefinition {
-            start, end, window, reference_windows: reference_windows(windows, definition.references),
+            start, end, window,
+            reference_windows: reference_windows(windows, definition.references, remaining)?,
             context_markdown: definition.context_markdown,
         });
         previous_byte = span.end;
@@ -1172,8 +1180,9 @@ fn plan_markdown_impl(markdown: &str, mut caption: Option<DocumentReferences<'_>
             .or_else(|| allow_sized_image_blocks.then_some(windows))?
     };
     let headings = index_headings(markdown, &windows, headings);
-    let reference_definitions = index_reference_definitions(markdown, &windows, reference_definitions)?;
-    let footnotes = index_footnotes(&windows, footnotes)?;
+    let mut remaining = MAX_REFERENCE_WINDOW_ENTRIES;
+    let reference_definitions = index_reference_definitions(markdown, &windows, reference_definitions, &mut remaining)?;
+    let footnotes = index_footnotes(&windows, footnotes, &mut remaining)?;
     Some(MarkdownPlan { windows, render_cost: report_render_cost.then_some(render_cost), images,
         headings, heading_count, reference_definitions, footnotes })
 }

@@ -46,9 +46,10 @@ async function readExample(): Promise<string> {
 
 - 单次输入上限为 5,373,952 个 UTF-8 字节（5 MiB 加 128 KiB）。超限、原生任务创建或执行失败时，Promise 以 `markdown-plan-unavailable` 错误拒绝。请用 `try/catch` 处理。
 - 库按可独立显示的 Markdown 结构分窗。空文档、超出结构限制的块、不支持的 HTML 或链接等可能返回空的 `windows`。这表示无法提供分窗方案，调用方应保留原文并选择自己的回退方式。
+- 链接引用定义与脚注的 `referenceWindows` 合计最多 65,536 项。同一定义在同一窗口内重复出现只计一次，跨窗重复显示的表头按实际窗口分别计数。超过上限时返回空窗口列表，不返回截断的索引。
 - 带宽度的 `<img>` 后可紧接使用全文引用和脚注的正文。若下一行是链接、图片或脚注的定义，请在标签和定义之间留一个空行，否则定义会被归入 HTML 块，库会返回空的 `windows`。
 - 可处理标题、段落、列表、引用、围栏代码、GFM 表格、部分数学公式和脚注等结构。解析结果用于原文定位，不能替代完整语法树、HTML 消毒或文件授权检查。多个大文档建议逐篇处理。
 
 ## 开源许可
 
-原创代码采用 MPL-2.0。[GitHub 源码仓库](https://github.com/rayfig/markdown-windowing-har)提供 Rust 引擎、依赖锁文件、构建说明和示例应用。依赖及其版权声明见随包的 LICENSE 和 THIRD_PARTY_NOTICES.txt。
+原创代码采用 MPL-2.0。[1.0.0 对应源码](https://github.com/rayfig/markdown-windowing-har/tree/v1.0.0)提供 Rust 引擎、依赖锁文件、构建说明和示例应用。依赖及其版权声明见随包的 LICENSE 和 THIRD_PARTY_NOTICES.txt。

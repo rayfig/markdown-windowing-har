@@ -2,7 +2,7 @@
   "name": "@wenfolio/markdown-windowing",
   "version": "1.0.0",
   "description": "Offline Markdown window planning and document indexes for HarmonyOS NEXT, powered by Rust",
-  "author": { "name": "Wenfolio" },
+  "author": { "name": "Wenfolio", "email": "contact@wenfolio.com" },
   "repository": "https://github.com/rayfig/markdown-windowing-har",
   "license": "MPL-2.0",
   "artifactType": "original",
